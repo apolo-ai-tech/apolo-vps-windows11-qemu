@@ -1,0 +1,47 @@
+============================================================
+  APOLO VPS — Windows 11 no QEMU (2 TB) + Windows App
+============================================================
+
+Este aplicativo cria uma VPS com Windows 11 no seu computador
+ou servidor e gera tudo para você conectar pelo Windows App
+(o aplicativo oficial da Microsoft) do celular, tablet ou PC.
+
+VOCÊ PRECISA DE:
+- Python 3 (já vem no Linux/macOS; no Windows: python.org)
+- QEMU + swtpm + OVMF no host (o passo 1 mostra o comando)
+- A ISO OFICIAL do Windows 11 (grátis na Microsoft):
+  https://www.microsoft.com/pt-br/software-download/windows11
+- Uma licença válida do Windows 11 Pro (sua)
+
+PASSO A PASSO:
+1) Verifique o host:
+   python3 apolo_vps.py verificar
+
+2) Gere a VPS:
+   python3 apolo_vps.py gerar --pasta minha-vps-win11
+
+3) Instale o Windows (automático, uma vez só):
+   python3 apolo_vps.py iniciar --pasta minha-vps-win11 --instalar
+   (salve a ISO como windows11.iso dentro da pasta da VPS,
+    ou gere de novo com --iso CAMINHO-DA-ISO)
+
+4) Ligue a VPS no dia a dia:
+   python3 apolo_vps.py iniciar --pasta minha-vps-win11
+
+5) Conecte pelo Windows App:
+   Abra minha-vps-win11/CONEXAO-WINDOWS-APP.txt e siga o
+   passo a passo do seu aparelho. Os campos já estão
+   preenchidos. A senha está no config.json da pasta.
+
+DICAS:
+- Disco de 2 TB: é virtual e cresce conforme o uso; você
+  não precisa de 2 TB livres para começar.
+- Para conectar de fora de casa, use o Tailscale (guia no
+  CONEXAO-WINDOWS-APP.txt). Nunca abra a porta 3389 do
+  roteador para a internet.
+- Interface gráfica: python3 apolo_vps.py gui
+- Parar a VPS: python3 apolo_vps.py parar --pasta minha-vps-win11
+- Status:     python3 apolo_vps.py status --pasta minha-vps-win11
+
+Mais detalhes no README.md. Bom uso! ☀
+============================================================
