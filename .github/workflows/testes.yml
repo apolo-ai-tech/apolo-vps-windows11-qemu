@@ -1,0 +1,24 @@
+name: testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unittest:
+    name: unittest (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compilar
+        run: python -m py_compile apolo_vps.py tests/test_apolo_vps.py
+      - name: Rodar testes
+        run: python -m unittest discover -s tests -v
