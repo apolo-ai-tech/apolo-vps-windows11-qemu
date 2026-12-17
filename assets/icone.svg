@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Apolo VPS — Windows 11 no QEMU</title>
+  <!-- Sol de Apolo ao fundo -->
+  <g fill="#F5A623">
+    <circle cx="128" cy="128" r="52"/>
+    <g stroke="#F5A623" stroke-width="12" stroke-linecap="round">
+      <line x1="128" y1="18" x2="128" y2="46"/>
+      <line x1="128" y1="210" x2="128" y2="238"/>
+      <line x1="18" y1="128" x2="46" y2="128"/>
+      <line x1="210" y1="128" x2="238" y2="128"/>
+      <line x1="50" y1="50" x2="70" y2="70"/>
+      <line x1="186" y1="186" x2="206" y2="206"/>
+      <line x1="206" y1="50" x2="186" y2="70"/>
+      <line x1="70" y1="186" x2="50" y2="206"/>
+    </g>
+  </g>
+  <!-- Janela do Windows (quatro quadrantes) -->
+  <g transform="rotate(-6 128 128)">
+    <rect x="72" y="72" width="112" height="112" rx="10" fill="#1B6AC9"/>
+    <rect x="84" y="84" width="40" height="40" fill="#FFFFFF"/>
+    <rect x="132" y="84" width="40" height="40" fill="#FFFFFF" opacity="0.85"/>
+    <rect x="84" y="132" width="40" height="40" fill="#FFFFFF" opacity="0.85"/>
+    <rect x="132" y="132" width="40" height="40" fill="#FFFFFF"/>
+  </g>
+</svg>
