@@ -249,5 +249,77 @@ class TestVerificarEStatus(unittest.TestCase):
             self.assertEqual(codigo, 2)
 
 
+class TestBaixarWindows(unittest.TestCase):
+    def test_extrai_product_edition_id(self):
+        html = '<select><option value="">Escolha</option>' \
+               '<option value="3813">Windows 11 (multi-edition ISO)</option></select>'
+        self.assertEqual(app.extrair_product_edition_id(html), "3813")
+
+    def test_extrai_sha256_da_pagina(self):
+        h = "a" * 64
+        html = f"<td>Brazilian Portuguese</td><td>64-bit</td><td>{h}</td>"
+        self.assertEqual(app.extrair_sha256_pagina(html, "Brazilian Portuguese"), h)
+
+    def test_seleciona_sku_ptbr_x64(self):
+        dados = {"Skus": [
+            {"Id": 1, "Language": "English", "LocalizedLanguage": "English",
+             "FriendlyFileName": "Win11_English_x64.iso"},
+            {"Id": 2, "Language": "Brazilian Portuguese",
+             "LocalizedLanguage": "Português (Brasil)",
+             "FriendlyFileName": "Win11_BrazilianPortuguese_x64.iso"},
+        ]}
+        self.assertEqual(app.selecionar_sku(dados, "Brazilian Portuguese"), "2")
+
+    def test_seleciona_link_x64(self):
+        dados = {"ProductDownloadOptions": [
+            {"Uri": "https://software.download.prss.microsoft.com/x/Win11_arm64.iso",
+             "DownloadType": 2},
+            {"Uri": "https://software.download.prss.microsoft.com/x/Win11_x64.iso?t=1",
+             "DownloadType": 1},
+        ]}
+        self.assertIn("x64", app.selecionar_link_x64(dados))
+
+    def test_erros_da_microsoft_viram_erro_claro(self):
+        dados = {"Errors": [{"Value": "SentinelReject"}]}
+        with self.assertRaises(RuntimeError):
+            app.selecionar_sku(dados, "Brazilian Portuguese")
+
+    def test_resolver_link_fluxo_completo_sem_rede(self):
+        chamadas = []
+
+        def fake_get(url, referer=None, timeout=60):
+            chamadas.append(url)
+            if "software-download/windows11" in url:
+                return ('<option value="3813">Windows 11</option>'
+                        f'Brazilian Portuguese {"b" * 64}')
+            if "vlscppe" in url:
+                return ""
+            if "mdt.js" in url:
+                return 'x?w=ABC123&y rticks="123456"'
+            if "ov-df.microsoft.com/?" in url:
+                return ""
+            if "getskuinformationbyproductedition" in url:
+                return json.dumps({"Skus": [{"Id": 20046,
+                                              "Language": "Brazilian Portuguese",
+                                              "LocalizedLanguage": "Português (Brasil)",
+                                              "FriendlyFileName": "Win11_x64.iso"}]})
+            if "GetProductDownloadLinksBySku" in url:
+                return json.dumps({"ProductDownloadOptions": [
+                    {"Uri": "https://software.download.prss.microsoft.com/dbazure/"
+                            "Windows11_x64_pt-br.iso?t=abc", "DownloadType": 1}]})
+            raise AssertionError(url)
+
+        original = app._ms_get
+        app._ms_get = fake_get
+        try:
+            info = app.resolver_link_windows11("pt-BR")
+        finally:
+            app._ms_get = original
+        self.assertEqual(info["sku"], "20046")
+        self.assertEqual(info["nome_oficial"], "Windows11_x64_pt-br.iso")
+        self.assertEqual(info["sha256"], "b" * 64)
+        self.assertTrue(any("ov-df" in c for c in chamadas))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
