@@ -9,21 +9,19 @@ ou servidor e gera tudo para você conectar pelo Windows App
 VOCÊ PRECISA DE:
 - Python 3 (já vem no Linux/macOS; no Windows: python.org)
 - QEMU + swtpm + OVMF no host (o passo 1 mostra o comando)
-- A ISO OFICIAL do Windows 11 (grátis na Microsoft):
-  https://www.microsoft.com/pt-br/software-download/windows11
-- Uma licença válida do Windows 11 Pro (sua)
+- Uma licença válida do Windows 11 Pro (sua). A ISO oficial
+  o próprio Apolo VPS baixa no passo 2.
 
 PASSO A PASSO:
 1) Verifique o host:
    python3 apolo_vps.py verificar
 
-2) Gere a VPS:
-   python3 apolo_vps.py gerar --pasta minha-vps-win11
+2) Baixe o Windows 11 Pro (ISO oficial da Microsoft):
+   python3 apolo_vps.py baixar-windows
 
-3) Instale o Windows (automático, uma vez só):
+3) Gere a VPS e instale o Windows (automático, uma vez só):
+   python3 apolo_vps.py gerar --pasta minha-vps-win11 --iso windows11.iso --baixar-virtio
    python3 apolo_vps.py iniciar --pasta minha-vps-win11 --instalar
-   (salve a ISO como windows11.iso dentro da pasta da VPS,
-    ou gere de novo com --iso CAMINHO-DA-ISO)
 
 4) Ligue a VPS no dia a dia:
    python3 apolo_vps.py iniciar --pasta minha-vps-win11

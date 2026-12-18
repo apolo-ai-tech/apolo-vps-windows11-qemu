@@ -20,12 +20,11 @@ de problemas.
 # 1) Verifique se o host tem QEMU, swtpm e OVMF (nada é instalado sem você rodar)
 python3 apolo_vps.py verificar
 
-# 2) Gere a VPS (disco de 2 TB + pacote Windows App)
-python3 apolo_vps.py gerar --pasta minha-vps-win11
+# 2) Baixe o Windows 11 Pro — ISO OFICIAL da Microsoft, com um comando
+python3 apolo_vps.py baixar-windows
 
-# 3) Baixe a ISO OFICIAL do Windows 11 da Microsoft e salve como windows11.iso
-#    https://www.microsoft.com/pt-br/software-download/windows11
-#    (opcional: gere de novo com --iso CAMINHO e --baixar-virtio)
+# 3) Gere a VPS (disco de 2 TB + pacote Windows App) — o resto é com o Apolo VPS
+python3 apolo_vps.py gerar --pasta minha-vps-win11 --iso windows11.iso --baixar-virtio
 
 # 4) Instale o Windows (automático: Pro, pt-BR, conta local, RDP ativado)
 python3 apolo_vps.py iniciar --pasta minha-vps-win11 --instalar
@@ -36,6 +35,40 @@ python3 apolo_vps.py iniciar --pasta minha-vps-win11
 #    minha-vps-win11/CONEXAO-WINDOWS-APP.txt (ou abra o VPS-WIN11.rdp)
 ```
 
+Tudo de uma vez (baixar + gerar + instalar):
+
+```bash
+python3 apolo_vps.py baixar-windows --sim && python3 apolo_vps.py gerar --pasta minha-vps-win11 --iso windows11.iso --baixar-virtio && python3 apolo_vps.py iniciar --pasta minha-vps-win11 --instalar
+```
+
+---
+
+## Baixar o Windows 11 Pro (comando oficial)
+
+```bash
+python3 apolo_vps.py baixar-windows
+```
+
+Este comando baixa a **ISO oficial do Windows 11** direto dos servidores da
+Microsoft (`software.download.prss.microsoft.com`), usando o mesmo serviço
+público de download da página oficial — nenhum espelho de terceiros. A ISO é
+a **multi-edição**, que inclui a edição **Pro**: é o Apolo VPS que instala a
+edição Pro automaticamente (o `autounattend.xml` seleciona "Windows 11 Pro"),
+então o resto da máquina virtual é com ele.
+
+- Salva como `windows11.iso` (mude com `--destino CAMINHO`); idioma padrão
+  pt-BR (`--idioma en-US` para inglês).
+- O link temporário da Microsoft vale por **~24 h**; o download **retoma**
+  de onde parou se cair, e o **SHA256 oficial** da página da Microsoft é
+  conferido no fim.
+- `python3 apolo_vps.py baixar-windows --somente-link` só mostra o link.
+- A Microsoft pode recusar pedidos repetidos em sequência (bloqueio
+  temporário de IP). Se acontecer, baixe pela página oficial
+  https://www.microsoft.com/pt-br/software-download/windows11 e use a ISO
+  com `--iso CAMINHO`.
+- Baixar é grátis; ativar o Windows 11 Pro usa a **sua licença** (opcional
+  na geração: `--chave-windows SUA-CHAVE`).
+
 Sem argumentos, o app abre a **interface gráfica** (tkinter) quando há tela:
 `python3 apolo_vps.py gui`.
 
@@ -43,6 +76,7 @@ Sem argumentos, o app abre a **interface gráfica** (tkinter) quando há tela:
 
 | Comando | O que faz |
 |---|---|
+| `baixar-windows` | Baixa a ISO oficial do Windows 11 (inclui a edição Pro) da Microsoft, com retomada e SHA256 |
 | `gerar` | Cria a pasta da VPS completa (disco 2 TB, instalação automática, scripts, `.rdp`, guias) |
 | `iniciar [--instalar]` | Liga a VPS (`--instalar` na primeira vez, com ISOs e tela) |
 | `parar [--forcar]` | Desliga o Windows com segurança (QMP `system_powerdown`) |

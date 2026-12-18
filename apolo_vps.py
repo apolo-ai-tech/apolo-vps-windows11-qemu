@@ -12,6 +12,7 @@ guia por plataforma, guia de acesso seguro via Tailscale/VPN e solução
 de problemas.
 
 Uso:
+    python3 apolo_vps.py baixar-windows [--destino windows11.iso]
     python3 apolo_vps.py gerar [--pasta PASTA] [--iso CAMINHO] [...]
     python3 apolo_vps.py iniciar [--pasta PASTA] [--instalar]
     python3 apolo_vps.py parar   [--pasta PASTA] [--forcar]
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import platform
@@ -38,13 +40,16 @@ import socket
 import string
 import subprocess
 import sys
+import time
+import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 APP_NOME = "Apolo VPS — Windows 11 no QEMU"
-VERSAO = "1.0.0"
+VERSAO = "1.1.0"
 DISCO_PADRAO = "2T"
 RAM_PADRAO_MB = 8192
 RAM_MIN_MB = 4096
@@ -1724,6 +1729,196 @@ def gui() -> int:  # pragma: no cover - exige display
 
 
 # ---------------------------------------------------------------------------
+# Download oficial do Windows 11 (Microsoft)
+# ---------------------------------------------------------------------------
+# Resolve o link oficial da ISO do Windows 11 (multi-edição, inclui a
+# edição Pro — é ela que o autounattend.xml instala) usando o mesmo
+# serviço público de download da Microsoft que a página oficial usa:
+# página de download -> ProductEditionId -> permissão de sessão
+# (vlscppe) -> desafio ov-df -> tabela de SKUs -> link temporário
+# (válido por ~24 h) em software.download.prss.microsoft.com.
+# Nenhum espelho de terceiros é usado. A Microsoft pode recusar
+# pedidos repetidos em sequência (bloqueio temporário de IP); nesse
+# caso o comando orienta baixar pela página oficial no navegador.
+
+MS_API = "https://www.microsoft.com/software-download-connector/api"
+MS_PROFILE = "606624d44113"
+MS_OVDF_INSTANCE = "560dc9f3-1aa5-4a2f-b63c-9e18f8d0e175"
+MS_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+IDIOMAS_MS = {
+    "pt-BR": ("pt-br", "Brazilian Portuguese"),
+    "en-US": ("en-us", "English"),
+}
+
+
+def _ms_get(url: str, referer: str | None = None, timeout: int = 60) -> str:
+    cabecalhos = {"User-Agent": MS_UA, "Accept": "*/*"}
+    if referer:
+        cabecalhos["Referer"] = referer
+    pedido = urllib.request.Request(url, headers=cabecalhos)
+    with urllib.request.urlopen(pedido, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", "ignore")
+
+
+def extrair_product_edition_id(html: str) -> str:
+    m = re.search(r'<option[^>]*value="(\d+)"[^>]*>\s*Windows', html)
+    if not m:
+        raise RuntimeError("não encontrei a edição do Windows 11 na página da Microsoft")
+    return m.group(1)
+
+
+def extrair_sha256_pagina(html: str, nome_idioma: str) -> str | None:
+    """SHA256 oficial da tabela 'Verifique seu download' da página."""
+    pos = html.find(nome_idioma)
+    while pos != -1:
+        trecho = html[pos:pos + 2000]
+        m = re.search(r"\b([0-9a-fA-F]{64})\b", trecho)
+        if m:
+            return m.group(1).lower()
+        pos = html.find(nome_idioma, pos + 1)
+    return None
+
+
+def _erros_ms(dados: dict) -> list[str]:
+    erros = dados.get("Errors") or (dados.get("ValidationContainer") or {}).get("Errors") or []
+    return [str(e.get("Value", "?")) for e in erros if isinstance(e, dict)]
+
+
+def selecionar_sku(dados: dict, nome_idioma: str) -> str:
+    erros = _erros_ms(dados)
+    if erros:
+        raise RuntimeError("a Microsoft recusou a consulta de idiomas: " + "; ".join(erros))
+    candidatos = []
+    for sku in dados.get("Skus") or []:
+        idiomas = {str(sku.get("Language", "")), str(sku.get("LocalizedLanguage", ""))}
+        if nome_idioma in idiomas or any(nome_idioma.split()[0] in i for i in idiomas):
+            candidatos.append(sku)
+    if not candidatos:
+        raise RuntimeError(f"idioma {nome_idioma} não encontrado na lista da Microsoft")
+    for sku in candidatos:  # prefere x64 quando o nome do arquivo indica
+        if "x64" in str(sku.get("FriendlyFileName", "")).lower():
+            return str(sku["Id"])
+    return str(candidatos[0]["Id"])
+
+
+def selecionar_link_x64(dados: dict) -> str:
+    erros = _erros_ms(dados)
+    if erros:
+        raise RuntimeError("a Microsoft recusou o link de download: " + "; ".join(erros))
+    opcoes = dados.get("ProductDownloadOptions") or []
+    for op in opcoes:
+        uri = str(op.get("Uri", ""))
+        if "x64" in uri.lower():
+            return uri
+    for op in opcoes:
+        if op.get("DownloadType") == 1 and op.get("Uri"):
+            return str(op["Uri"])
+    raise RuntimeError("nenhum link x64 na resposta da Microsoft")
+
+
+def resolver_link_windows11(idioma: str = "pt-BR") -> dict:
+    """Resolve o link oficial temporário da ISO do Windows 11 (x64)."""
+    if idioma not in IDIOMAS_MS:
+        raise ValueError(f"idioma não suportado: {idioma} (use pt-BR ou en-US)")
+    locale_url, nome_idioma = IDIOMAS_MS[idioma]
+    pagina = f"https://www.microsoft.com/{locale_url}/software-download/windows11"
+    sid = str(uuid.uuid4())
+
+    html = _ms_get(pagina)
+    peid = extrair_product_edition_id(html)
+    sha256 = extrair_sha256_pagina(html, nome_idioma)
+
+    _ms_get(f"https://vlscppe.microsoft.com/tags?org_id=y6jn8c31&session_id={sid}")
+
+    # Desafio ov-df: lê token + ticks do servidor e devolve com a hora local.
+    ov = _ms_get(
+        f"https://ov-df.microsoft.com/mdt.js?instanceId={MS_OVDF_INSTANCE}"
+        f"&PageId=si&session_id={sid}")
+    mw = re.search(r"[?&]w=([A-Fa-f0-9]+)", ov)
+    mrt = re.search(r'rticks="\+?(\d+)', ov) or re.search(r"rticks=(\d+)", ov)
+    if not (mw and mrt):
+        raise RuntimeError("desafio ov-df da Microsoft não retornou os dados esperados")
+    _ms_get(
+        f"https://ov-df.microsoft.com/?session_id={sid}&CustomerId={MS_OVDF_INSTANCE}"
+        f"&PageId=si&w={mw.group(1)}&mdt={int(time.time() * 1000)}&rticks={mrt.group(1)}")
+
+    q = urllib.parse.urlencode({
+        "profile": MS_PROFILE, "ProductEditionId": peid, "SKU": "undefined",
+        "friendlyFileName": "undefined", "Locale": idioma, "sessionID": sid,
+    })
+    dados_sku = json.loads(_ms_get(f"{MS_API}/getskuinformationbyproductedition?{q}", referer=pagina))
+    sku = selecionar_sku(dados_sku, nome_idioma)
+
+    q2 = urllib.parse.urlencode({
+        "profile": MS_PROFILE, "productEditionId": "undefined", "SKU": sku,
+        "friendlyFileName": "undefined", "Locale": idioma, "sessionID": sid,
+    })
+    dados_link = json.loads(_ms_get(f"{MS_API}/GetProductDownloadLinksBySku?{q2}", referer=pagina))
+    link = selecionar_link_x64(dados_link)
+    nome = Path(urllib.parse.urlparse(link).path).name or "windows11.iso"
+    return {"link": link, "sku": sku, "product_edition_id": peid,
+            "sha256": sha256, "nome_oficial": nome, "idioma": idioma}
+
+
+def baixar_windows(destino: str | Path = "windows11.iso", idioma: str = "pt-BR",
+                   somente_link: bool = False, confirmar=None) -> dict:
+    """Baixa a ISO oficial do Windows 11 da Microsoft (com retomada)."""
+    destino = Path(destino)
+    info = resolver_link_windows11(idioma)
+    if somente_link:
+        return {**info, "destino": str(destino), "baixado": False}
+    if destino.exists() and destino.stat().st_size > 4_000_000_000:
+        return {**info, "destino": str(destino), "baixado": False,
+                "detalhe": "a ISO já existe neste caminho; download pulado"}
+    livre = shutil.disk_usage(destino.parent if str(destino.parent) else ".").free
+    if livre < 9_000_000_000:
+        raise RuntimeError(
+            f"espaço livre insuficiente para a ISO (~7 GB): {livre / 1e9:.1f} GB livres")
+    if confirmar is not None and not confirmar(
+            f"Baixar a ISO oficial do Windows 11 ({info['nome_oficial']}, ~7 GB) "
+            f"da Microsoft para {destino}?"):
+        return {**info, "destino": str(destino), "baixado": False,
+                "detalhe": "download cancelado pelo usuário"}
+    parcial = destino.with_suffix(destino.suffix + ".part")
+    cabecalhos = {"User-Agent": MS_UA}
+    modo = "wb"
+    ja = 0
+    if parcial.exists():
+        ja = parcial.stat().st_size
+        cabecalhos["Range"] = f"bytes={ja}-"
+        modo = "ab"
+    pedido = urllib.request.Request(info["link"], headers=cabecalhos)
+    sha = hashlib.sha256()
+    if modo == "ab" and ja:
+        with parcial.open("rb") as f:
+            for bloco in iter(lambda: f.read(1 << 20), b""):
+                sha.update(bloco)
+    with urllib.request.urlopen(pedido, timeout=120) as resp:
+        total = ja + int(resp.headers.get("Content-Length") or 0)
+        baixado = ja
+        with parcial.open(modo) as f:
+            while True:
+                bloco = resp.read(1 << 20)
+                if not bloco:
+                    break
+                f.write(bloco)
+                sha.update(bloco)
+                baixado += len(bloco)
+                if total:
+                    print(f"\r  Baixando: {baixado / 1e9:.2f} / {total / 1e9:.2f} GB "
+                          f"({baixado * 100 // total}%)", end="", flush=True)
+    print()
+    if info.get("sha256") and sha.hexdigest() != info["sha256"]:
+        raise RuntimeError(
+            "o SHA256 baixado não confere com o oficial da Microsoft; "
+            f"apague {parcial} e tente de novo")
+    parcial.replace(destino)
+    return {**info, "destino": str(destino), "baixado": True,
+            "sha256_conferido": bool(info.get("sha256")),
+            "tamanho_bytes": destino.stat().st_size}
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -1772,6 +1967,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("nome", nargs="?", default=None)
     s.add_argument("--pasta", default="minha-vps-win11")
 
+    bw = sub.add_parser("baixar-windows",
+                        help="Baixa a ISO oficial do Windows 11 (inclui a edição Pro) da Microsoft")
+    bw.add_argument("--destino", default="windows11.iso", help="padrão: windows11.iso")
+    bw.add_argument("--idioma", choices=tuple(IDIOMAS_MS), default="pt-BR")
+    bw.add_argument("--somente-link", action="store_true",
+                    help="só resolve e mostra o link oficial (válido por ~24 h)")
+    bw.add_argument("--sim", action="store_true", help="não pede confirmação do download")
+
     sub.add_parser("verificar", help="Verifica QEMU/swtpm/OVMF/RAM/espaço do host")
     sub.add_parser("gui", help="Abre a interface gráfica")
 
@@ -1799,10 +2002,31 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  ⚠ {aviso}")
             print("\nPróximos passos:")
             print("  1) python3 apolo_vps.py verificar")
-            print(f"  2) Baixe a ISO oficial do Windows 11: {URL_WINDOWS11}")
+            print("  2) Baixe a ISO oficial do Windows 11: python3 apolo_vps.py baixar-windows")
             print(f"  3) python3 apolo_vps.py iniciar --pasta {args.pasta} --instalar")
             print(f"  4) Depois: python3 apolo_vps.py iniciar --pasta {args.pasta}")
             print("  5) Conecte pelo Windows App (veja CONEXAO-WINDOWS-APP.txt na pasta da VPS).")
+            return 0
+
+        if args.comando == "baixar-windows":
+            resultado = baixar_windows(
+                destino=args.destino, idioma=args.idioma,
+                somente_link=args.somente_link,
+                confirmar=None if args.sim else _confirmar_terminal)
+            if args.somente_link:
+                print(f"Link oficial da ISO ({resultado['nome_oficial']}, válido por ~24 h):")
+                print(resultado["link"])
+                return 0
+            if resultado.get("baixado"):
+                print(f"✔ ISO oficial baixada: {resultado['destino']} "
+                      f"({resultado['tamanho_bytes'] / 1e9:.2f} GB"
+                      f"{', SHA256 oficial conferido' if resultado.get('sha256_conferido') else ''})")
+                print("O resto é com o Apolo VPS:")
+                print(f"  python3 apolo_vps.py gerar --pasta minha-vps-win11 "
+                      f"--iso {resultado['destino']} --baixar-virtio")
+                print("  python3 apolo_vps.py iniciar --pasta minha-vps-win11 --instalar")
+            else:
+                print(resultado.get("detalhe", "download não realizado"))
             return 0
 
         if args.comando == "verificar":
